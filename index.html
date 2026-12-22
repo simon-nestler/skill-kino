@@ -71,6 +71,14 @@ summary .chev{margin-left:auto;transition:transform .2s;font-size:12px}details[o
 .note a{color:inherit}.note .md code{background:none;padding:0}
 .note button{border-color:currentColor;margin-top:10px;font-weight:600;padding:0 14px}.note button:hover{background:var(--noteink);color:var(--note)}
 .kap{display:flex;align-items:center;gap:14px;font-size:14px;font-weight:600;color:var(--soft);margin-top:10px}.kap::after{content:"";flex:1;border-top:1px solid var(--line)}
+#log>.split,#log>.note.wide{grid-column:1/-1}
+.split .lanes{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:20px;align-items:start}
+.lane{border:1px solid var(--line);border-radius:16px;padding:0 18px 18px}
+.lane>h3{font-size:15px;margin:0 -18px 16px;padding:10px 18px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:10px}
+.lane>h3 span{font-weight:400;color:var(--soft)}
+.lane .in{display:grid;grid-template-columns:minmax(0,1fr);row-gap:14px}.lane .answer .md{font-size:16px}
+.tabs{display:none;gap:6px;margin-bottom:10px}.tabs button{flex:1;border-color:var(--line)}.tabs [aria-pressed=true]{background:var(--ink);color:var(--bg);font-weight:600}
+@media(max-width:799px){.tabs{display:flex}.split .lanes{display:block}.lane:not(.an),.lane>h3{display:none}.lane{border:0;padding:0}}
 .err{border:2px solid var(--accent);border-radius:12px;padding:12px 16px}
 #dock{padding:0 20px 12px}
 #dock>*{max-width:720px;margin-inline:auto}
@@ -230,11 +238,11 @@ marked.use({breaks:true,renderer:{
 const md=s=>marked.parse(s||'').replace(/<table>/g,'<div class="t"><table>').replace(/<\/table>/g,'</table></div>');
 
 /* ---------- Chat-Datei lesen ---------- */
-const KIND={denken:'think',thinking:'think',werkzeug:'tool',tool:'tool',agent:'agent',datei:'file',file:'file',kommentar:'note',comment:'note',kapitel:'chap',chapter:'chap'};
+const KIND={denken:'think',thinking:'think',werkzeug:'tool',tool:'tool',agent:'agent',datei:'file',file:'file',kommentar:'note',comment:'note',kapitel:'chap',chapter:'chap',spur:'lane',track:'lane',zusammen:'join',join:'join'};
 const HUMAN=/^(mensch|human|user|du|ich)$/i, BOT=/^(claude|assistant|assistent|ki)$/i;
 function parse(src){
   src=src.replace(/\r\n?/g,'\n').replace(/^\uFEFF/,'').trimStart();
-  const meta={},steps=[];let off=0;
+  const meta={},top=[];let steps=top,off=0;   // steps zeigt auf den Verlauf oder auf die gerade offene Spur
   const fm=src.match(/^---\n([\s\S]*?)\n---(\n|$)/);
   if(fm){for(const l of fm[1].split('\n')){const m=l.match(/^([\wäöüß-]+):\s*(.*)$/i);if(m)meta[m[1].toLowerCase()]=m[2].replace(/^(["'])(.*)\1$/,'$2')}off=fm[0].split('\n').length-1;src=src.slice(fm[0].length)}
   let who='',buf=[],block=null,fence='';
@@ -248,14 +256,18 @@ function parse(src){
     const f=l.match(/^\s*(`{3,}|~{3,})/);let code=!!fence;
     if(f){if(!fence)fence=f[1];else if(l.trim()[0]===fence[0]&&/^\s*[`~]+\s*$/.test(l)&&f[1].length>=fence.length)fence='';code=true}
     if(!code){
-      if(block&&/^:::\s*$/.test(l)){add(block);block=null;return}
+      if(/^:::\s*$/.test(l)){if(block)add(block);block=null;return}
       const o=l.match(/^:::\s*([a-zäöü]+)\s*(.*)$/i);
       if(o&&!block){
         const k=KIND[o[1].toLowerCase()];flush();
         if(!k){steps.push({k:'err',t:`Zeile ${i+1+off}: Den Block „${o[1]}“ kenne ich nicht.`});return}
         const g=o[2].match(/\{([^}]*)\}\s*$/);
         const b={k,line:i+1+off,buf:[],title:o[2].replace(/\{[^}]*\}\s*$/,'').trim(),tags:g?g[1].split(',').map(x=>x.trim().toLowerCase()).filter(Boolean):[]};
-        if(k==='chap')add(b);else block=b;
+        if(k==='lane'){let sp=top[top.length-1];if(steps===top||!sp||sp.k!=='split')top.push(sp={k:'split',lanes:[]});
+            const ln={title:b.title||'Spur '+(sp.lanes.length+1),steps:[]};sp.lanes.push(ln);steps=ln.steps;who='answer'}
+        else if(k==='join'){steps=top;who='answer'}
+        else if(k==='chap'){steps=top;add(b)}
+        else block=b;
         return}
       if(!block){
         const h=l.match(/^#\s+([A-Za-zäöü]+)(\s*[—–:-].*)?\s*$/),b=l.match(/^\*\*([A-Za-zäöü]+)(?::\*\*|\*\*:)\s*(.*)$/);
@@ -264,11 +276,12 @@ function parse(src){
     }
     (block?block.buf:buf).push(l)});
   if(block){steps.push({k:'err',t:`Zeile ${block.line}: Hier fehlt am Ende des Blocks die Zeile „:::“.`});add(block)}
-  flush();return{meta,steps}}
+  flush();return{meta,steps:top}}
 
 /* ---------- Schritte zeichnen ---------- */
-const NAME={user:'Mensch schreibt',answer:'Antwort',think:'Denkt nach',tool:'Werkzeug',agents:'Agenten arbeiten',file:'Datei',note:'Kommentar',chap:'Kapitel',err:'Fehler'};
-function draw(s){
+const NAME={user:'Mensch schreibt',answer:'Antwort',think:'Denkt nach',tool:'Werkzeug',agents:'Agenten arbeiten',file:'Datei',note:'Kommentar',chap:'Kapitel',err:'Fehler',split:'Vergleich'};
+const put=(e,to=log)=>{const v=to.lastElementChild;if(e.matches('.note')&&v&&v.matches('.split,.note.wide'))e.classList.add('wide');to.append(e);return e};
+function draw(s,leer){
   const e=document.createElement(/think|tool|file/.test(s.k)?'details':s.k==='note'?'aside':'div');e.className='step '+s.k;
   const open=(s.tags||[]).includes('offen');
   if(s.k==='user'){e.innerHTML=`<div class="md">${md(s.t)}</div><button class="copy">${icon('copy')}<span>Prompt kopieren</span></button>`;
@@ -278,6 +291,11 @@ function draw(s){
   else if(s.k==='file'){e.open=open;e.innerHTML=`<summary>${icon('file-lines')}<span>${esc(s.title||'Datei')}</span>${chev}</summary><div class="md">${md(s.t)}</div>`}
   else if(s.k==='agents')e.innerHTML=`<h3>${s.items.length>1?s.items.length+' Agenten parallel':'Ein Agent'}</h3>`+s.items.map(a=>`<details open><summary><span class="st ok">${icon('check')}</span><span>${esc(a.n)}<small>${esc(a.a)}</small></span>${chev}</summary><div class="md">${md(a.t)}</div></details>`).join('');
   else if(s.k==='note')e.innerHTML=`<h3>${icon('comment-dots')}${esc(s.title||'Kommentar')}</h3><div class="md">${md(s.t)}</div>`;
+  else if(s.k==='split'){
+    e.innerHTML=`<div class="tabs" role="group" aria-label="Spur wählen">${s.lanes.map((l,n)=>`<button aria-pressed="${!n}">${esc(l.title)}</button>`).join('')}</div><div class="lanes">${s.lanes.map((l,n)=>`<section class="lane${n?'':' an'}" aria-label="${esc(l.title)}"><h3>${esc(l.title)}<span></span></h3><div class="in"></div></section>`).join('')}</div>`;
+    const b=[...e.querySelectorAll('.tabs button')],L=[...e.querySelectorAll('.lane')];
+    b.forEach((x,n)=>x.onclick=()=>{b.forEach((y,m)=>y.setAttribute('aria-pressed',m===n));L.forEach((y,m)=>y.classList.toggle('an',m===n))});
+    if(!leer)s.lanes.forEach((l,n)=>l.view.forEach(x=>put(draw(x),L[n].querySelector('.in'))))}
   else if(s.k==='chap'){e.className='step kap';e.textContent=s.title}
   else e.textContent=s.t;
   return e}
@@ -304,38 +322,46 @@ function show(){$('pos').max=steps.length;$('pos').value=i;$('pos').setAttribute
   let c='';steps.forEach((s,n)=>{if(s.k==='chap'&&n<=i)c=n});$('chap').value=c}
 const say=t=>$('live').textContent=t;
 
-async function play1(s,r){
-  say(s.k==='note'?`Kommentar. ${s.title||''}. ${s.t}`:s.k==='chap'?`Kapitel: ${s.title}`:NAME[s.k]);
+async function play1(s,r,to=log){
+  if(s.k==='split'){          // Alle Spuren laufen gleichzeitig, jede in ihrem eigenen Takt
+    say('Vergleich. Gleichzeitig laufen: '+s.lanes.map(l=>l.title).join(', '));
+    const e=put(draw(s,true)),L=[...e.querySelectorAll('.lane')];down();
+    await Promise.all(s.lanes.map(async(l,n)=>{const st=L[n].querySelector('h3 span');st.textContent='läuft';for(const x of l.view)await play1(x,r,L[n].querySelector('.in'));st.textContent='fertig'}));
+    await tween(700,null,r);return}
+  if(to===log||s.k==='note')say(s.k==='note'?`Kommentar. ${s.title||''}. ${s.t}`:s.k==='chap'?`Kapitel: ${s.title}`:NAME[s.k]);
+  if(s.k==='user'&&to!==log){put(draw(s),to);down();await tween(900,null,r);return}
   if(s.k==='user'){const L=s.t.length;await tween(500,null,r);await tween(Math.min(4500,Math.max(700,L*28)),p=>typed(s.t.slice(0,Math.ceil(L*p))),r);await tween(450,null,r);typed('');log.append(draw(s));down();await tween(600,null,r);return}
   await tween(s.k==='answer'?500:250,null,r);
   const e=draw(s),st=e.querySelector('.st');
-  if(s.k==='answer'){const h=hide(e.firstChild);log.append(e);await tween(Math.min(12000,Math.max(500,h.len*13)),p=>h.to(p),r)}
-  else if(s.k==='think'){const o=e.open,was=st.innerHTML,h=hide(e.querySelector('.md'));st.innerHTML='<span class="spin" style="display:block"></span>';e.open=true;log.append(e);await tween(Math.min(9000,Math.max(900,h.len*15)),p=>h.to(p),r);st.innerHTML=was;await tween(1100,null,r);e.open=o;down()}
-  else if(s.k==='tool'){const was=st.innerHTML,o=e.open;e.open=false;st.innerHTML='<span class="spin" style="display:block"></span>';log.append(e);down();await tween(1300,null,r);st.innerHTML=was;e.open=o;down()}
-  else if(s.k==='agents'){const d=[...e.querySelectorAll('details')],done=new Set;d.forEach(x=>{x.open=false;x.st=x.querySelector('.st');x.was=x.st.innerHTML;x.st.innerHTML='<span class="spin" style="display:block"></span>'});log.append(e);down();
+  if(s.k==='answer'){const h=hide(e.firstChild);put(e,to);await tween(Math.min(12000,Math.max(500,h.len*13)),p=>h.to(p),r)}
+  else if(s.k==='think'){const o=e.open,was=st.innerHTML,h=hide(e.querySelector('.md'));st.innerHTML='<span class="spin" style="display:block"></span>';e.open=true;put(e,to);await tween(Math.min(9000,Math.max(900,h.len*15)),p=>h.to(p),r);st.innerHTML=was;await tween(1100,null,r);e.open=o;down()}
+  else if(s.k==='tool'){const was=st.innerHTML,o=e.open;e.open=false;st.innerHTML='<span class="spin" style="display:block"></span>';put(e,to);down();await tween(1300,null,r);st.innerHTML=was;e.open=o;down()}
+  else if(s.k==='agents'){const d=[...e.querySelectorAll('details')],done=new Set;d.forEach(x=>{x.open=false;x.st=x.querySelector('.st');x.was=x.st.innerHTML;x.st.innerHTML='<span class="spin" style="display:block"></span>'});put(e,to);down();
     // Fertig werden sie versetzt und nicht in der Reihenfolge der Liste
     const T=1500+d.length*1100,ord=d.map((_,n)=>n).sort((a,b)=>(a*7+3)%d.length-(b*7+3)%d.length||b-a);
     await tween(T,p=>ord.forEach((n,k)=>{if(p>=(k+1)/d.length*.75+.25&&!done.has(n)){done.add(n);d[n].st.innerHTML=d[n].was;d[n].open=true}}),r)}
-  else if(s.k==='note'){log.append(e);down();if(auto)await tween(1500+s.t.length*45,null,r);
+  else if(s.k==='note'){put(e,to);down();if(auto)await tween(1500+s.t.length*45,null,r);
     else{const b=document.createElement('button');b.className='go';b.textContent='Weiter';b.onclick=()=>{setPlay(true);sc.focus({preventScroll:true})};e.append(b);setPlay(false);down();await tween(1,null,r)}}
-  else{log.append(e);down();await tween(500,null,r)}
+  else{put(e,to);down();await tween(500,null,r)}
 }
 async function loop(r){
   try{while(i<steps.length){await play1(steps[i],r);i++;show()}setPlay(false);say('Ende der Aufzeichnung')}catch(x){if(x!==STOP)throw x}}
-function go(n,keep){run++;i=Math.max(0,Math.min(steps.length,n));typed('');log.textContent='';intro();for(let k=0;k<i;k++)log.append(draw(steps[k]));stick=true;setPlay(keep&&i<steps.length);show();if(i)down();else sc.scrollTop=0;if(i<steps.length)loop(run)}
+function go(n,keep){run++;i=Math.max(0,Math.min(steps.length,n));typed('');log.textContent='';intro();for(let k=0;k<i;k++)put(draw(steps[k]));stick=true;setPlay(keep&&i<steps.length);show();if(i)down();else sc.scrollTop=0;if(i<steps.length)loop(run)}
 function intro(){const d=document.createElement('div');d.className='step intro';
   d.innerHTML=`<h2>${esc(meta.titel||meta.title||'Chat')}</h2>${meta.beschreibung?`<p>${esc(meta.beschreibung)}</p>`:''}${meta.hinweis?`<p>${esc(meta.hinweis)}</p>`:''}${/^https?:/.test(meta.skill||'')?`<p><a href="${esc(meta.skill)}" target="_blank" rel="noopener">Zum Skill auf GitHub</a></p>`:''}`;
   if(!i){const b=document.createElement('button');b.className='big';b.innerHTML=icon('play')+' Abspielen';b.onclick=()=>{setPlay(true);sc.focus({preventScroll:true})};d.append(b)}
   log.append(d)}
-function filter(v){const cur=steps[i];steps=all.filter(s=>s.k!=='note'||v!=='aus'&&(v==='alle'||!s.tags.length||s.tags.includes(v)));
-  const no=steps.some(s=>s.k==='note');log.classList.toggle('rail',no);document.body.classList.toggle('breit',no);
+function filter(v){const cur=steps[i];const vis=s=>s.k!=='note'||v!=='aus'&&(v==='alle'||!s.tags.length||s.tags.includes(v));
+  steps=all.filter(vis);for(const s of steps)if(s.k==='split')for(const l of s.lanes)l.view=l.steps.filter(vis);
+  const no=steps.some(s=>s.k==='note'||s.k==='split');log.classList.toggle('rail',no);document.body.classList.toggle('breit',no);
   const ch=steps.map((s,n)=>[s,n]).filter(x=>x[0].k==='chap');$('chap').hidden=!ch.length;$('chap').innerHTML='<option value="">Kapitel</option>'+ch.map(([s,n])=>`<option value="${n}">${esc(s.title)}</option>`).join('');
   if(!cur)return i?steps.length:0;let a=all.indexOf(cur);while(a<all.length&&!steps.includes(all[a]))a++;return a<all.length?steps.indexOf(all[a]):steps.length}
 function start(src){
   ({meta,steps:all}=parse(src));const t=meta.titel||meta.title||'Chat';document.title=t;$('titel').textContent=t;$('marke').hidden=false;$('dock').hidden=false;
   if(!all.length)all=[{k:'err',t:'In dieser Datei habe ich keine Nachrichten gefunden. Jede Nachricht beginnt mit „# Mensch“ oder „# Claude“.'}];
-  const tags=[...new Set(all.filter(s=>s.k==='note').flatMap(s=>s.tags))],w=$('who');
-  w.hidden=!all.some(s=>s.k==='note');w.innerHTML='<option value="alle">Alle Kommentare</option>'+tags.map(t=>`<option value="${esc(t)}">Für ${esc(t[0].toUpperCase()+t.slice(1))}</option>`).join('')+'<option value="aus">Ohne Kommentare</option>';
+  const flat=all.flatMap(s=>s.k==='split'?s.lanes.flatMap(l=>l.steps):[s]);
+  const tags=[...new Set(flat.filter(s=>s.k==='note').flatMap(s=>s.tags))],w=$('who');
+  w.hidden=!flat.some(s=>s.k==='note');w.innerHTML='<option value="alle">Alle Kommentare</option>'+tags.map(t=>`<option value="${esc(t)}">Für ${esc(t[0].toUpperCase()+t.slice(1))}</option>`).join('')+'<option value="aus">Ohne Kommentare</option>';
   const f=(Q.get('fuer')||'').toLowerCase();if(f==='aus'||tags.includes(f))w.value=f;
   i=0;steps=[];filter(w.value);go(calm?steps.length:0,Q.get('start')==='1'&&!calm)}
 

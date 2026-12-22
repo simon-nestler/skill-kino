@@ -72,11 +72,39 @@ Inhalt der Datei.
 :::
 ````
 
-- Jeder Block endet mit einer Zeile `:::`. Nur `:::kapitel` hat kein Ende.
+- Jeder Block endet mit einer Zeile `:::`. Nur `:::kapitel`, `:::spur` und `:::zusammen` stehen allein.
 - `{offen}` lässt Denkprozess, Werkzeug oder Datei aufgeklappt.
 - `{einsteiger}` und `{profis}` sind frei wählbare Zielgruppen. Mehrere mit Komma trennen. Ohne Angabe sehen alle den Kommentar.
 - Agenten, die direkt aufeinander folgen, laufen parallel.
 - Statt `# Mensch` geht auch `# Human`, statt `# Claude` auch `# Assistant`.
+
+## Zwei Verläufe nebeneinander
+
+Derselbe Prompt, einmal ohne und einmal mit Skill. Beide Spuren laufen gleichzeitig:
+
+```markdown
+# Mensch
+Der gemeinsame Prompt.
+
+:::spur Ohne Skill
+Die Antwort ohne Skill.
+
+:::spur Mit Skill
+:::denken
+Auch Denkprozess, Agenten, Dateien und Kommentare gehen in einer Spur.
+:::
+Die Antwort mit Skill.
+
+:::zusammen
+
+:::kommentar Was ist anders?
+Steht in voller Breite unter beiden Spuren.
+:::
+```
+
+- `:::spur` beginnt eine Spur, die nächste `:::spur` die zweite. `:::zusammen` (oder ein neues Kapitel) beendet den Vergleich.
+- In einer Spur gehört Text automatisch zu Claude. Rückfragen gehen wie sonst mit `# Mensch`.
+- Auf schmalen Bildschirmen wird zwischen den Spuren umgeschaltet.
 
 ## Zusätze für den Link
 
